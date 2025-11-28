@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello-argocd
+  labels:
+    app: hello-argocd
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: hello-argocd
+  template:
+    metadata:
+      labels:
+        app: hello-argocd
+    spec:
+      containers:
+      - name: hello-argocd
+        image: hello-argocd:latest  # This will be updated by workflow
+        ports:
+        - containerPort: 3000
+        env:
+        - name: APP_VERSION
+          value: "1.0.0"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          initialDelaySeconds: 5
+          periodSeconds: 5

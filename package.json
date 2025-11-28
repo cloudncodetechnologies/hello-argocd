@@ -1,0 +1,12 @@
+{
+  "name": "hello-argocd",
+  "version": "1.0.0",
+  "description": "Sample app for Argo CD",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}
