@@ -1,0 +1,135 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: build-hello-argocd-
+spec:
+  entrypoint: build-and-push
+
+  # Define volume claims for workspace
+  volumeClaimTemplates:
+  - metadata:
+      name: workspace
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      resources:
+        requests:
+          storage: 1Gi
+
+  # Define workflow parameters
+  arguments:
+    parameters:
+    - name: repo-url
+      value: "https://github.com/cloudncodetechnologies/hello-argocd.git"
+    - name: branch
+      value: "main"
+    - name: image-name
+      value: "rakeshraj4419hello-argocd"
+    - name: image-tag
+      value: "latest"
+
+  templates:
+  - name: build-and-push
+    steps:
+    - - name: clone-repo
+        template: git-clone
+    - - name: build-image
+        template: docker-build
+    - - name: push-image
+        template: docker-push
+    - - name: update-manifest
+        template: update-k8s-manifest
+
+  # Step 1: Clone Git Repository
+  - name: git-clone
+    inputs:
+      parameters:
+      - name: repo-url
+        value: "{{workflow.parameters.repo-url}}"
+      - name: branch
+        value: "{{workflow.parameters.branch}}"
+    container:
+      image: alpine/git:latest
+      command: [sh, -c]
+      args:
+        - |
+          git clone --branch {{inputs.parameters.branch}} {{inputs.parameters.repo-url}} /workspace/source
+          cd /workspace/source
+          git rev-parse --short HEAD > /workspace/git-commit
+          cat /workspace/git-commit
+      volumeMounts:
+      - name: workspace
+        mountPath: /workspace
+
+  # Step 2: Build Docker Image
+  - name: docker-build
+    inputs:
+      parameters:
+      - name: image-name
+        value: "{{workflow.parameters.image-name}}"
+      - name: image-tag
+        value: "{{workflow.parameters.image-tag}}"
+    container:
+      image: gcr.io/kaniko-project/executor:latest
+      command: [/kaniko/executor]
+      args:
+        - --context=/workspace/source
+        - --dockerfile=/workspace/source/Dockerfile
+        - --destination={{inputs.parameters.image-name}}:{{inputs.parameters.image-tag}}
+        - --destination={{inputs.parameters.image-name}}:$(cat /workspace/git-commit)
+        - --cache=true
+        - --cache-ttl=24h
+      volumeMounts:
+      - name: workspace
+        mountPath: /workspace
+      - name: docker-config
+        mountPath: /kaniko/.docker/
+    volumes:
+    - name: docker-config
+      secret:
+        secretName: docker-config  # ACR credentials
+
+  # Step 3: Push Image (handled by Kaniko in build step)
+  - name: docker-push
+    container:
+      image: alpine:latest
+      command: [sh, -c]
+      args:
+        - |
+          echo "Image pushed successfully by Kaniko"
+          echo "Image: {{workflow.parameters.image-name}}:{{workflow.parameters.image-tag}}"
+
+  # Step 4: Update Kubernetes Manifest
+  - name: update-k8s-manifest
+    inputs:
+      parameters:
+      - name: image-name
+        value: "{{workflow.parameters.image-name}}"
+      - name: image-tag
+        value: "{{workflow.parameters.image-tag}}"
+    container:
+      image: alpine/git:latest
+      command: [sh, -c]
+      args:
+        - |
+          cd /workspace/source
+
+          # Update the image in deployment.yaml
+          sed -i "s|image:.*|image: {{inputs.parameters.image-name}}:$(cat /workspace/git-commit)|g" kubernetes/deployment.yaml
+
+          # Configure git
+          git config user.email "rakeshraj4419@gmail.com"
+          git config user.name "rakeshraj4419"
+
+          # Commit and push changes
+          git add kubernetes/deployment.yaml
+          git commit -m "Update image to $(cat /workspace/git-commit)"
+          git push origin {{workflow.parameters.branch}}
+      volumeMounts:
+      - name: workspace
+        mountPath: /workspace
+      - name: git-credentials
+        mountPath: /root/.git-credentials
+    volumes:
+    - name: git-credentials
+      secret:
+        secretName: git-credentials
